@@ -1,0 +1,47 @@
+# Compiled macOS App Bundles & Installers (DO NOT COMMIT)
+*.app/
+AeroStab.app/
+*.dmg
+*.pkg
+*.zip
+*.xcarchive/
+
+# Swift / Clang Build Artifacts
+.build/
+.build-release/
+.swiftpm/
+*.o
+*.dSYM/
+*.metallib
+DerivedData/
+
+# Generated Icon Caches
+Resources/AppIcon.iconset/
+Resources/AppIcon.icns
+
+# Python / ML Weights & Caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.pt
+*.pth
+*.onnx
+*.mlmodelc/
+
+# macOS System & Editor Files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.vscode/
+.idea/
+*.swp
+*~
+
+# Temporary Test Output
+/tmp/
+*.mov
+*.mp4
+*.mxf
+*.wav

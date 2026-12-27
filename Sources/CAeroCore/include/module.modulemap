@@ -1,0 +1,4 @@
+module CAeroCore {
+    header "aero_core.h"
+    export *
+}
