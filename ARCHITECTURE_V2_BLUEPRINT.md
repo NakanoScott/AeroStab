@@ -26,6 +26,9 @@
    - 当用户拍摄的是 **Log 格式视频（Sony S-Log3、Nikon N-Log、Apple Log、Canon C-Log 等）** 时，软件必须具备**直接导出无损级 10-bit 4:2:2 原始 Log 视频**的能力（如 Apple ProRes 422 HQ / ProRes 4444、H.265 10-bit 4:2:2 Master）。
    - **画质底线绝对不可动摇**：**绝不对画面动态范围、高光宽容度、暗部细节造成任何劣化或影响**——全程禁止转 8-bit、禁止烘焙任何还原 LUT、禁止触发 `Full ↔ Video` 范围压缩、禁止压黑暗部或裁切超白高光，并原样继承源素材色彩标签（`primaries / trc / colorspace / range`）与无损音轨，确保导出的防抖成片可直接进达芬奇 / Final Cut Pro 无缝调色。
    - *(V1 的 `CAeroCore` 10/12-bit 平面重采样内核与 `LogExportEngine` 已打好坚实底子并经过 `ffprobe` 及像素级检验，V2 必须 100% 守护并持续强化。)*
+3. **刚需三：输入 Log 素材自动识别并加载还原 LUT（仅用于监看预览与模型分析，绝对不进入导出）**
+   - 用户导入 Log 视频时，软件应自动解析容器与相机私有元数据（如 Sony `NonRealTimeMeta` / 伴随 XML、Apple QuickTime Log 标签、Nikon/Canon/Panasonic/Fuji 元数据等），自动匹配并加载对应的 Rec.709 还原 LUT（同时支持用户导入自定义 `.cube` 文件、配置机型默认 LUT 映射，并按 `L` 键一键开关对比）。
+   - **严格双路复用、导出物理隔离**：自动加载的还原 LUT **仅服务于 ① Metal 实时监看视口（告别灰片审片）与 ② AI 检测/光流分析输入流（大幅提升灰片战机对比度与识别追踪精度）**；在代码接口与数据流层面与导出管线 **100% 物理隔离**，绝对不会对导出的原始 Log 成片产生任何影响。
 
 ### 0.3 其他核心体验诉求
 - **严格纯 X/Y 平移防抖（默认关闭旋转/透视）**：杜绝战斗机桶滚/大过载机动与尾喷热浪造成的果冻扭曲。
@@ -160,9 +163,12 @@ flowchart LR
 
 ### 3.1 追踪引擎重构：Macro-Micro 双层架构（核心突破）
 
-#### 第一步：追踪专用流 Log 对比度预处理（立竿见影的精度倍增器）
-- **问题**：YOLO 等视觉模型与角点/光流检测器都是在标准 sRGB/Rec.709 分布上训练与调参的；直接喂 S-Log3 / N-Log 灰片会导致检测置信度骤降、小目标漏检、特征点稀疏。
-- **方案**：在追踪解码流中，根据 `metadata.detectedLogProfile`（或自适应局部对比度拉伸）先做一次 **Log → Display 归一化**（甚至可直接复用/升级 `aero_apply_log_preview_rgba` 或 FFmpeg `eq` / Metal shader），仅喂给检测器与光流引擎。**导出管线严禁触碰此流**。
+#### 第一步：输入 Log 自动识别 & 双路隔离还原 LUT（立竿见影的监看与精度倍增器）
+- **问题**：一方面，用户审片与裁剪时不希望一直盯着低反差灰片；另一方面，视觉检测模型与角点/光流检测器都是在标准 sRGB/Rec.709 分布上训练与调参的，直接喂 S-Log3 / N-Log 灰片会导致检测置信度骤降、小目标漏检、特征点稀疏。
+- **多级精准自动识别（升级 `VideoProbeService` / 新增 `LogProfileDetector`）**：
+  1. **精确容器与伴随元数据解析**：除 `ffprobe` 标准色彩标签外，轻量解析 MP4/MOV 私有原子（如 Sony `NonRealTimeMeta` XML / `uuid`、QuickTime `mdta` 的 `com.apple.proapps.log` / `com.apple.quicktime.camera.log`、XMP）及同目录 Sony Sidecar `*.XML`，精确判定 `S-Log3 / S-Gamut3.Cine`、`N-Log`、`Apple Log`、`C-Log2/3`、`V-Log`、`F-Log/F-Log2`、`D-Log`，避免仅凭机身型号字符串把普通 Rec.709 误判为 Log。
+  2. **自动挂载与自定义覆写**：命中 Log 曲线后，自动为**预览视口**与**追踪分析流**挂载内置高精度科学还原 LUT（3D `.cube` / 精确解析曲线），并支持用户导入自定义 `.cube` 文件、保存“某曲线/机型默认使用此 LUT”映射，以及按 `L` 键瞬时开关对比。
+  3. **导出端绝对物理隔离**：导出管线（`LogExportEngine` + `CAeroCore`）接口不接收任何 LUT 参数，始终直读原片 10/12-bit 平面 YUV，确保自动 LUT 绝不影响导出成片。
 
 #### 第二步：Macro 层 —— 原生 CoreML 语义飞机检测与多机关联（提供「飞机识别框」与零漂移锚点）
 - **核心选型（开箱即用、零 Python 依赖、跑在 ANE 神经引擎）**：
@@ -389,14 +395,17 @@ V1 的 UI 属于「能用的开发者工具」——默认 SwiftUI 按钮、偏�
    - **大振幅高频手震 + 轻度运动模糊**；
    - 输出新增量化指标：`Raw Shake RMS`、`Stabilized Residual RMS`、`Shake Reduction %`、`Micro-Twitch Max`、`10-bit Mean Drift`。
 
-### Phase 1：CoreML 飞机语义检测引擎 + 自动「飞机识别框」
-1. 准备并内置轻量高精度 CoreML 飞机检测/分割模型（推荐 **`yolo11n-seg.mlpackage`** 或 **`yolo11s.mlpackage`**，FP16 量化，输入 `640×640`，支持 ANE）：
+### Phase 1：自动 Log 识别与隔离还原 LUT + CoreML 飞机语义检测引擎 + 自动「飞机识别框」
+1. 升级 `Core/VideoProbeService.swift`（或新增 `Core/LogProfileDetector.swift`）与内置科学还原 LUT 资源：
+   - 补齐 Sony `NonRealTimeMeta`/Sidecar XML、Apple QuickTime Log 元数据与常见厂商 Log 曲线的精准探测，避免普通 Rec.709 误判；
+   - 实现标准 `.cube` 3D LUT 解析器与内置常用 Log → Rec.709 还原表，导入 Log 素材时自动激活（仅作用于预览与追踪分析流，支持 `L` 键切换与用户自定义 `.cube` 映射，物理隔离于导出管线）。
+2. 准备并内置轻量高精度 CoreML 飞机检测/分割模型（推荐 **`yolo11n-seg.mlpackage`** 或 **`yolo11s.mlpackage`**，FP16 量化，输入 `640×640`，支持 ANE；若计划公开发布/商业化，优先评估 Apache-2.0 / MIT 许可架构如 RT-DETR / RF-DETR / YOLOX 权重以规避 AGPL 风险）：
    - 在 `scripts/` 下提供一个可复现的模型导出脚本（或文档说明模型下载/转换步骤，注意本机系统默认 Python 3.9 无 torch，导出模型需在用户确认/独立 Python 环境或使用现成开源 CoreML 权重；同时代码必须支持**模型外置加载 + App Bundle 内置加载 + 无模型时优雅降级到 Vision/Point-Flow**，绝不因缺模型崩溃！）。
    - 更新 `scripts/build_app.sh`，若检测到模型包则通过 `xcrun coremlcompiler compile` 编译进 `AeroStab.app/Contents/Resources/`。
-2. 新建 `Core/AircraftDetector.swift`：
-   - 封装追踪用 Log → Display 对比度归一化 + CoreML `VNCoreMLRequest` 推理 + NMS（聚焦 `airplane` 类别，支持自定义阈值与 ROI 放大二次精检）。
+3. 新建 `Core/AircraftDetector.swift`：
+   - 封装基于自动 Log 还原 LUT 的追踪专用对比度归一化 + CoreML `VNCoreMLRequest` 推理 + NMS（聚焦 `airplane` 类别，支持自定义阈值与 ROI 放大二次精检）。
    - 视频加载或暂停在任意帧时，异步返回 `[DetectedAircraft]` 候选识别框列表。
-3. 在视口中渲染可点击/悬停的自动「飞机识别框」。
+4. 在视口中渲染可点击/悬停的自动「飞机识别框」。
 
 ### Phase 2：Macro-Micro 追踪引擎 & 全局互补轨迹融合（核心算法大换血）
 1. 在 `Sources/CAeroCore/` 中实现高性能原生 Micro 运动测量内核（C + Accelerate / `vDSP`）：
